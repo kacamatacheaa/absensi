@@ -102,7 +102,7 @@
   .spinner { width:38px; height:38px; border-radius:50%; border:4px solid #e5e7eb; border-top-color:var(--hijau); margin:0 auto 12px; animation:putar .8s linear infinite; }
   @keyframes putar { to { transform:rotate(360deg); } }
   .btn-pulang { background:#1d4ed8; color:#fff; }
-  .link { border:0; color:var(--hijau); font-weight:600; font-size:15px; padding:8px; cursor:pointer; }
+  .link { background:none; border:0; color:var(--hijau); font-weight:600; font-size:15px; padding:8px; cursor:pointer; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
   .chip { border:1px solid #d1d5db; background:#fff; border-radius:999px; padding:7px 12px; font-size:14px; cursor:pointer; }
   .chip.aktif { border-color:var(--merah); color:var(--merah); background:#fdf2f1; }
@@ -334,7 +334,7 @@
           <label for="akKet" class="mt">Keperluan (opsional)</label>
           <input id="akKet" type="text" maxlength="200">
           <button id="akKirim" class="btn btn-utama mt" onclick="simpanKasbonAdmin()">Simpan kasbon</button>
-          <div id="akMsg"></div>
+          <div id="kaMsg"></div>
         </div>
         <div class="card">
           <h3>Kasbon terakhir</h3>
@@ -428,7 +428,7 @@
           <div id="gKet" class="kecil" style="margin:-6px 0 8px"></div>
           <div id="gDaftar"></div>
           <button id="gTerbit" class="btn btn-utama mt hidden" onclick="terbitkanSlip()">Hitung & terbitkan slip</button>
-          <div id="gMsg"></div>
+          <div id="gjMsg"></div>
         </div>
 
         <div class="card">
@@ -507,6 +507,18 @@
           <div id="kMsg"></div>
           <div id="kKode" class="kodebox hidden"></div>
         </div>
+        <div class="card hidden" id="bhCard">
+          <h3 id="bhJudul">Berhenti kerja</h3>
+          <div class="row">
+            <div style="flex:1"><label for="bhTgl">Hari terakhir kerja</label><input id="bhTgl" type="date" onchange="hitungBerhenti()"></div>
+            <div style="flex:1"><label for="bhOmset">Bonus omset (Rp)</label><input id="bhOmset" type="text" inputmode="numeric" placeholder="0" oninput="formatRp(this)" onchange="hitungBerhenti()"></div>
+          </div>
+          <div id="bhHasil" class="mt"></div>
+          <div id="bhMsg"></div>
+          <button id="bhSimpan" class="btn btn-pulang mt hidden" onclick="simpanBerhenti()">Berhentikan &amp; simpan gaji akhir</button>
+          <a id="bhWa" class="btn btn-wa mt hidden" target="_blank" rel="noopener">Kirim rincian lewat WhatsApp</a>
+          <div style="text-align:center"><button class="link" onclick="tutupBerhenti()">Tutup</button></div>
+        </div>
         <div class="card">
           <h3>Daftar karyawan</h3>
           <div id="daftarKary"></div>
@@ -583,18 +595,42 @@ function panggilServer(fn, args, ok, err){
     var g = google.script.run.withSuccessHandler(ok).withFailureHandler(err);
     return g[fn].apply(g, args);
   }
+  /* Setiap kiriman punya nomor unik. Kalau sinyal putus, kiriman yang sama diulang dengan nomor yang sama;
+     server mengenalinya sehingga data tidak pernah tercatat dua kali. */
+  var isi = { fn: fn, args: args, id: (Math.floor(Date.now()).toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)).slice(0, 40) };
+  var baca = !TULIS.test(fn);
+  if (SEGAR_DATA.test(fn)) isi.segar = { fn: 'adminData', args: [args[0]] };
+  if (SEGAR_GAJI.test(fn) && S.gaji) isi.segar = { fn: 'adminGaji', args: [args[0], S.gaji.bulan] };
+  var lama = /^(adminBuatLaporan|adminTerbitkanSlip)$/.test(fn);
+  var bolehUlang = fn !== 'adminBuatLaporan' && (baca || !!(S.init && S.init.api >= 2));
+  var body = JSON.stringify(isi);
   var coba = function(ke){
-    fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' },
-      body: JSON.stringify({ fn: fn, args: args }), redirect:'follow' })
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var tm = setTimeout(function(){ if (ctl) ctl.abort(); }, lama ? 340000 : 60000);   // jangan menunggu selamanya
+    fetch(API_URL, { method:'POST', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: body, redirect:'follow', signal: ctl ? ctl.signal : undefined })
       .then(function(r){ return r.json(); })
-      .then(function(o){ if (o && o.ok) ok(o.hasil); else err(new Error((o && o.error) || 'Server tidak menjawab dengan benar.')); })
-      .catch(function(){
-        // getInitData/cekPin aman diulang sekali; yang menyimpan data tidak diulang agar tidak tercatat dobel
-        if (ke === 0 && /^(getInitData|cekPin|adminData|adminGaji|adminAbsenTanggal)$/.test(fn)) setTimeout(function(){ coba(1); }, 800);
-        else err(new Error('Koneksi gagal. Periksa internet lalu coba lagi.'));
+      .then(function(o){ clearTimeout(tm); return { o: o }; }, function(){ clearTimeout(tm); return { putus: true }; })
+      .then(function(h){
+        if (h.putus){
+          if (bolehUlang && ke < 2) return void setTimeout(function(){ coba(ke + 1); }, ke ? 3000 : 1000);
+          return err(new Error(baca ? 'Koneksi gagal. Periksa internet lalu coba lagi.'
+            : 'Koneksi terputus. Data mungkin sudah tersimpan, jadi periksa dulu sebelum mengulang.'));
+        }
+        if (!h.o || !h.o.ok) return err(new Error((h.o && h.o.error) || 'Server tidak menjawab dengan benar.'));
+        S.segar = h.o.segar ? { fn: isi.segar.fn, data: h.o.segar } : null;
+        ok(h.o.hasil);
+        S.segar = null;
       });
   };
   coba(0);
+}
+var TULIS = /^(submitAbsen|catatKasbon|aktivasi|gantiPin|adminBuatLaporan|admin(Tambah|Hapus|Simpan|Set|Reset|Ampuni|Terbitkan|Berhentikan)\w*)$/;
+/* Setelah menyimpan, data terbaru ikut dikirim bersama jawabannya (tidak perlu meminta dua kali) */
+var SEGAR_DATA = /^admin(TambahPoin|Ampuni|TambahShare|HapusShare|TambahKasbon|HapusKasbon|TambahKaryawan|ResetPin|SetAktif|Berhentikan)$/;
+var SEGAR_GAJI = /^admin(SimpanGaji|SimpanOmset|TambahKas|HapusKas|TambahIzin|SetIzin|HapusIzin|TerbitkanSlip)$/;
+function ambilSegar(fn){
+  var x = S.segar; if (!x || x.fn !== fn || !x.data || !x.data.ok) return null;
+  S.segar = null; return x.data;
 }
 /** Pengganti google.script.run yang menampilkan layar "sedang diproses" */
 function jalan(teks){ return buatPemanggil(teks, true); }
@@ -789,18 +825,35 @@ function ambilLokasi(){
   $('bUlangLok').classList.add('hidden');
   if (!navigator.geolocation){ gagalLok('HP/browser tidak mendukung GPS'); return; }
   setLok('','Mengambil lokasi…');
-  var dapat = function(p){
+  /* GPS akurat dan lokasi jaringan diminta bersamaan. Yang akurat (±100 m) langsung dipakai; kalau dalam 10 detik
+     hanya ada yang kasar, itu yang dipakai. GPS yang datang belakangan tetap memperbaiki posisi. */
+  var no = S.lokNo = (S.lokNo || 0) + 1, sisa = 2, ditolak = false, terakhir = 3, kasar = null, timer = null;
+  var pakai = function(p){
+    clearTimeout(timer);
     S.lat = p.coords.latitude; S.lng = p.coords.longitude; S.akurasi = Math.round(p.coords.accuracy);
-    S.lokasiSelesai = true; S.lokErr = ''; S.lokWaktu = Date.now(); setLok('ok','Lokasi didapat (±'+S.akurasi+' m)'); cekSiap();
+    S.lokasiSelesai = true; S.lokErr = ''; S.lokWaktu = Date.now(); $('bUlangLok').classList.add('hidden');
+    setLok('ok','Lokasi didapat (±'+S.akurasi+' m)'); cekSiap();
   };
-  // percobaan 1: GPS akurat; jika gagal/terlalu lama (sering terjadi di dalam ruangan), percobaan 2: lokasi jaringan
-  navigator.geolocation.getCurrentPosition(dapat, function(err){
-    if (err.code === 1){ gagalLok('izin lokasi ditolak'); return; }
-    setLok('','Mencoba cara lain untuk mengambil lokasi…');
-    navigator.geolocation.getCurrentPosition(dapat, function(err2){
-      gagalLok(err2.code === 1 ? 'izin lokasi ditolak' : (err2.code === 3 ? 'GPS terlalu lama' : 'GPS/lokasi HP mati'));
-    }, { enableHighAccuracy:false, timeout:20000, maximumAge:300000 });
-  }, { enableHighAccuracy:true, timeout:12000, maximumAge:0 });
+  var dapat = function(p){
+    if (no !== S.lokNo) return;
+    sisa--;
+    if (S.lokasiSelesai && S.lat !== null && p.coords.accuracy >= S.akurasi) return;
+    if (p.coords.accuracy <= 100 || sisa === 0 || S.lokasiSelesai) pakai(p);
+    else if (!kasar || p.coords.accuracy < kasar.coords.accuracy) kasar = p;
+  };
+  var gagal = function(err){
+    if (no !== S.lokNo) return;
+    sisa--; if (err.code === 1) ditolak = true; terakhir = err.code;
+    if (S.lokasiSelesai && S.lat !== null) return;
+    if (kasar && sisa === 0) return pakai(kasar);
+    if (ditolak || sisa === 0){ clearTimeout(timer); gagalLok(ditolak ? 'izin lokasi ditolak' : (terakhir === 3 ? 'GPS terlalu lama' : 'GPS/lokasi HP mati')); }
+  };
+  timer = setTimeout(function(){
+    if (no !== S.lokNo || S.lokasiSelesai) return;
+    if (kasar) pakai(kasar); else gagalLok('GPS terlalu lama');   // absen tidak perlu menunggu lebih lama
+  }, 10000);
+  navigator.geolocation.getCurrentPosition(dapat, gagal, { enableHighAccuracy:false, timeout:20000, maximumAge:60000 });
+  navigator.geolocation.getCurrentPosition(dapat, gagal, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
 }
 function gagalLok(alasan){
   S.lokasiSelesai = true; S.lokErr = alasan;
@@ -1011,7 +1064,9 @@ function tglIndo(t){ var p = t.split('-'); return Number(p[2]) + ' ' + BULAN[Num
 function bukaFoto(siapa, id){
   $('viewer').classList.remove('hidden'); $('viewerImg').classList.add('hidden');
   $('viewerMsg').classList.remove('hidden'); $('viewerMsg').textContent = 'Memuat foto…';
+  var no = ++_foto;
   var ok = function(r){
+    if (no !== _foto) return;
     if (!r.ok){ $('viewerMsg').textContent = r.pesan; return; }
     $('viewerImg').src = r.data; $('viewerImg').classList.remove('hidden'); $('viewerMsg').classList.add('hidden');
   };
@@ -1019,7 +1074,8 @@ function bukaFoto(siapa, id){
   if (siapa === 'admin') senyap().withSuccessHandler(ok).withFailureHandler(gagal).lihatBuktiAdmin(S.adminPin, id);
   else senyap().withSuccessHandler(ok).withFailureHandler(gagal).lihatBukti(PIN, id);
 }
-function tutupViewer(){ $('viewer').classList.add('hidden'); $('viewerImg').src = ''; }
+var _foto = 0;
+function tutupViewer(){ _foto++; $('viewer').classList.add('hidden'); $('viewerImg').src = ''; }
 
 function bukaAktivasi(){ $('stepPin').classList.add('hidden'); $('stepAktivasi').classList.remove('hidden'); $('akKode').focus(); }
 function bukaGanti(){ $('stepPin').classList.add('hidden'); $('stepGanti').classList.remove('hidden'); $('gLama').focus(); }
@@ -1074,7 +1130,7 @@ function keAwal(){
 /* ---------- Admin ---------- */
 function bukaAdmin(){ lepasFokus(); $('vKaryawan').classList.add('hidden'); $('vAdmin').classList.remove('hidden'); window.scrollTo(0, 0); }
 function keluarAdmin(){
-  lepasFokus(); S.adminPin = null; $('aPin').value='';
+  lepasFokus(); S.adminPin = null; $('aPin').value=''; tutupBerhenti();
   $('adminPanel').classList.add('hidden'); $('adminLogin').classList.remove('hidden');
   $('vAdmin').classList.add('hidden'); $('vKaryawan').classList.remove('hidden');
 }
@@ -1094,17 +1150,22 @@ function loginAdmin(){
 }
 
 function muatAdmin(){
-  jalan('Memuat data…').withSuccessHandler(function(d){ if(d.ok) isiAdmin(d,false); else pesan('pMsg',false,d.pesan); })
-    .withFailureHandler(function(e){ pesan('pMsg',false,e.message); }).adminData(S.adminPin);
+  var sg = ambilSegar('adminData'); if (sg) return isiAdmin(sg, false);
+  jalan('Memuat data…').withSuccessHandler(function(d){ if(d.ok) isiAdmin(d,false); else tampilToast(d.pesan); })
+    .withFailureHandler(function(e){ tampilToast('Data belum termuat: ' + e.message); }).adminData(S.adminPin);
 }
 
 function isiAdmin(d, awal){
-  if (awal){
+  if (awal || S.daftarNama !== d.karyawan.join('|')){
+    S.daftarNama = d.karyawan.join('|');
     isiPilihPoin(d);
     ['sNama','akNama'].forEach(function(id){
-      var s = $(id); s.innerHTML=''; s.appendChild(new Option('— Pilih karyawan —',''));
+      var s = $(id), lama = awal ? '' : s.value; s.innerHTML=''; s.appendChild(new Option('— Pilih karyawan —',''));
       d.karyawan.forEach(function(n){ s.appendChild(new Option(n,n)); });
+      if (d.karyawan.indexOf(lama) >= 0) s.value = lama;
     });
+  }
+  if (awal){
     $('pTgl').value = d.tanggal; $('sTgl').value = d.tanggal; $('akTgl').value = d.tanggal;
     var ch = $('chips'); ch.innerHTML='';
     d.alasan.forEach(function(a){
@@ -1175,7 +1236,9 @@ function muatTanggal(){
 function bukaSelfie(id, jenis){
   $('viewer').classList.remove('hidden'); $('viewerImg').classList.add('hidden');
   $('viewerMsg').classList.remove('hidden'); $('viewerMsg').textContent = 'Memuat foto…';
+  var no = ++_foto;
   senyap().withSuccessHandler(function(r){
+    if (no !== _foto) return;
     if (!r.ok){ $('viewerMsg').textContent = r.pesan; return; }
     $('viewerImg').src = r.data; $('viewerImg').classList.remove('hidden'); $('viewerMsg').classList.add('hidden');
   }).withFailureHandler(function(e){ $('viewerMsg').textContent = 'Foto tidak bisa dibuka: ' + e.message; })
@@ -1242,20 +1305,20 @@ function isiKasbonAdmin(k){
 
 function simpanKasbonAdmin(){
   var d = { nama:$('akNama').value, tanggal:$('akTgl').value, jumlah:$('akJml').value.replace(/[^0-9]/g,''), ket:$('akKet').value };
-  if (!d.nama) return pesan('akMsg', false, 'Pilih karyawan.');
-  if (!d.jumlah || Number(d.jumlah) < 1000) return pesan('akMsg', false, 'Isi jumlah kasbon, minimal Rp1.000.');
+  if (!d.nama) return pesan('kaMsg', false, 'Pilih karyawan.');
+  if (!d.jumlah || Number(d.jumlah) < 1000) return pesan('kaMsg', false, 'Isi jumlah kasbon, minimal Rp1.000.');
   var b = $('akKirim'); b.disabled = true; b.textContent = 'Menyimpan…';
   jalan('Menyimpan kasbon…').withSuccessHandler(function(r){
-    b.disabled = false; b.textContent = 'Simpan kasbon'; pesan('akMsg', r.ok, r.pesan);
+    b.disabled = false; b.textContent = 'Simpan kasbon'; pesan('kaMsg', r.ok, r.pesan);
     if (r.ok){ $('akJml').value = ''; $('akKet').value = ''; muatAdmin(); }
-  }).withFailureHandler(function(e){ b.disabled=false; b.textContent='Simpan kasbon'; pesan('akMsg', false, e.message); })
+  }).withFailureHandler(function(e){ b.disabled=false; b.textContent='Simpan kasbon'; pesan('kaMsg', false, e.message); })
     .adminTambahKasbon(S.adminPin, d);
 }
 
 function hapusKasbon(x){
-  if (!confirmLokal('Hapus kasbon ' + rpTeks(x.jumlah) + ' milik ' + x.nama + ' (' + tglIndo(x.tanggal) + ')?', 'akMsg')) return;
-  jalan('Menghapus kasbon…').withSuccessHandler(function(r){ pesan('akMsg', r.ok, r.pesan); if (r.ok) muatAdmin(); })
-    .withFailureHandler(function(e){ pesan('akMsg', false, e.message); }).adminHapusKasbon(S.adminPin, x.id);
+  if (!confirmLokal('Hapus kasbon ' + rpTeks(x.jumlah) + ' milik ' + x.nama + ' (' + tglIndo(x.tanggal) + ')?', 'kaMsg')) return;
+  jalan('Menghapus kasbon…').withSuccessHandler(function(r){ pesan('kaMsg', r.ok, r.pesan); if (r.ok) muatAdmin(); })
+    .withFailureHandler(function(e){ pesan('kaMsg', false, e.message); }).adminHapusKasbon(S.adminPin, x.id);
 }
 
 function rupa(x){ return 'Rp' + Math.round(Number(x) || 0).toLocaleString('id-ID'); }
@@ -1355,10 +1418,10 @@ function isiDaftar(list){
   var w = $('daftarKary'); w.innerHTML = '';
   if (!list.length){ w.appendChild(el('div','Belum ada karyawan.','kosong')); return; }
   list.forEach(function(k){
-    var r = el('div', null, 'krow');
-    var info = el('div'); info.style.flex = '1';
+    var r = el('div', null, 'krow'); r.style.flexWrap = 'wrap';
+    var info = el('div'); info.style.flex = '1 1 100%';
     info.appendChild(el('div', k.nama, k.aktif ? '' : 'nonaktif'));
-    var st = !k.aktif ? 'Nonaktif' : (k.punyaPin ? 'Aktif' : 'Menunggu aktivasi · kode ' + (k.kode || '-'));
+    var st = !k.aktif ? (k.berhenti ? 'Berhenti ' + tglIndo(k.berhenti) : 'Nonaktif') : (k.punyaPin ? 'Aktif' : 'Menunggu aktivasi · kode ' + (k.kode || '-'));
     info.appendChild(el('div', st, 'kecil'));
     r.appendChild(info);
     if (k.aktif){
@@ -1367,7 +1430,9 @@ function isiDaftar(list){
       }
       var b1 = el('button','Reset PIN','mini'); b1.onclick = function(){ resetPin(k.nama); }; r.appendChild(b1);
       var b2 = el('button','Nonaktifkan','mini merah'); b2.onclick = function(){ setAktif(k.nama, false); }; r.appendChild(b2);
+      var b4 = el('button','Berhenti kerja','mini merah'); b4.onclick = function(){ bukaBerhenti(k.nama, ''); }; r.appendChild(b4);
     } else {
+      if (k.berhenti){ var b5 = el('button','Gaji akhir','mini'); b5.onclick = function(){ bukaBerhenti(k.nama, k.berhenti); }; r.appendChild(b5); }
       var b3 = el('button','Aktifkan','mini'); b3.onclick = function(){ setAktif(k.nama, true); }; r.appendChild(b3);
     }
     w.appendChild(r);
@@ -1398,6 +1463,71 @@ function tambahKaryawan(){
     pesan('kMsg', true, r.nama + ' ditambahkan. Kirim kode aktivasi berikut ke karyawan.');
     $('kNama').value = ''; tampilKode(r.nama, r.kode); muatAdmin();
   }).withFailureHandler(function(e){ pesan('kMsg', false, e.message); }).adminTambahKaryawan(S.adminPin, nama);
+}
+
+/* ---------- Berhenti kerja: gaji akhir langsung dihitung ---------- */
+function bukaBerhenti(nama, tglBerhenti){
+  S.bh = { nama: nama, lihat: !!tglBerhenti, no: 0 };
+  $('bhJudul').textContent = 'Berhenti kerja: ' + nama;
+  $('bhTgl').value = tglBerhenti || S.tglHariIni || ''; $('bhTgl').max = S.tglHariIni || '';
+  $('bhOmset').value = ''; $('bhOmset').dataset.isi = '';
+  $('bhCard').classList.remove('hidden');
+  $('bhCard').scrollIntoView({behavior:'smooth', block:'start'});
+  hitungBerhenti();
+}
+function tutupBerhenti(){ S.bh = null; $('bhCard').classList.add('hidden'); }
+function dataBerhenti(){
+  var t = $('bhOmset');
+  // kolom omset kosong dan belum pernah terisi = pakai nilai yang tersimpan di server
+  return { nama: S.bh.nama, tanggal: $('bhTgl').value, omset: t.dataset.isi ? (t.value.replace(/[^0-9]/g, '') || '0') : t.value.replace(/[^0-9]/g, '') };
+}
+function hitungBerhenti(){
+  if (!S.bh) return;
+  $('bhHasil').innerHTML = ''; $('bhSimpan').classList.add('hidden'); $('bhWa').classList.add('hidden'); pesan('bhMsg', true, '');
+  var d = dataBerhenti(), no = ++S.bh.no, bh = S.bh; d.lihat = bh.lihat; bh.lihat = false; bh.data = null;
+  if (!d.tanggal) return pesan('bhMsg', false, 'Isi tanggal hari terakhir kerja.');
+  jalan('Menghitung gaji akhir…').withSuccessHandler(function(r){
+    if (S.bh !== bh || no !== bh.no) return;
+    if (!r.ok) return pesan('bhMsg', false, r.pesan);
+    bh.data = d; isiBerhenti(r);
+  }).withFailureHandler(function(e){ if (S.bh === bh) pesan('bhMsg', false, e.message); }).adminHitungBerhenti(S.adminPin, d);
+}
+function isiBerhenti(r){
+  var w = $('bhHasil'); w.innerHTML = '';
+  r.rinci.baris.forEach(function(b){
+    var x = el('div', null, 'slip-baris');
+    x.appendChild(el('span', b[0])); x.appendChild(el('span', (b[1] < 0 ? '− ' : '') + rpDes(Math.abs(b[1])), b[1] < 0 ? 'minus' : ''));
+    w.appendChild(x);
+  });
+  var ak = el('div', null, 'slip-akhir'); ak.appendChild(el('span', 'Gaji akhir')); ak.appendChild(el('span', rpDes(r.akhir))); w.appendChild(ak);
+  w.appendChild(el('div', r.rinci.info, 'kecil'));
+  $('bhOmset').value = r.omset ? Number(r.omset).toLocaleString('id-ID') : ''; $('bhOmset').dataset.isi = r.omsetBelum && !r.omset ? '' : '1';
+  $('bhOmset').placeholder = r.omsetBelum && r.saran ? 'bulan lalu ' + Number(r.saran).toLocaleString('id-ID') : '0';
+  if (S.bh) S.bh.omset = Number(r.omset) || 0;   // nilai yang dipakai di hitungan yang sedang tampil
+  var ingat = [];
+  if (r.terbuka) ingat.push(r.nama + ' belum absen pulang. Minta absen pulang dulu, atau isi Jam Pulang-nya di tab Absensi.');
+  if (r.omsetBelum && !r.omset) w.appendChild(el('div', 'Bonus omset ' + r.namaBulan + ' belum diisi, jadi dihitung Rp0. Isi di atas jika ada.', 'kecil'));
+  if (r.gajiPokokKosong) ingat.push('Gaji pokoknya masih Rp0. Isi dulu di tab Gaji.');
+  if (ingat.length) pesan('bhMsg', false, ingat.join(' '));
+  var simpan = $('bhSimpan');
+  simpan.textContent = r.aktif ? 'Berhentikan & simpan gaji akhir' : 'Hitung ulang & simpan';
+  simpan.classList.toggle('hidden', !!(r.terbuka || r.tersimpan));
+  if (r.tersimpan) pesan('bhMsg', true, 'Ini gaji akhir yang tersimpan. Ubah tanggal atau bonus omset untuk menghitung ulang.');
+  if (!r.aktif && !r.terbuka && (r.tersimpan || r.pesan)){
+    var teks = 'Gaji akhir ' + r.nama + ' (' + r.namaBulan + ')\n' + r.rinci.baris.map(function(b){ return b[0] + ': ' + (b[1] < 0 ? '-' : '') + rpDes(Math.abs(b[1])); }).join('\n') +
+      '\nTotal: ' + rpDes(r.akhir) + '\n' + r.rinci.info;
+    $('bhWa').href = 'https://wa.me/?text=' + encodeURIComponent(teks); $('bhWa').classList.remove('hidden');
+  }
+}
+function simpanBerhenti(){
+  if (!S.bh || !S.bh.data) return;
+  var d = dataBerhenti(), lama = S.bh.data, bh = S.bh;
+  if (d.tanggal !== lama.tanggal || (Number(d.omset) || 0) !== (bh.omset === undefined ? Number(d.omset) || 0 : bh.omset)) return hitungBerhenti();
+  if (!confirmLokal(bh.nama + ' berhenti per ' + tglIndo(d.tanggal) + '? Akunnya dinonaktifkan dan gaji akhirnya disimpan.', 'bhMsg')) return;
+  jalan('Menyimpan gaji akhir…').withSuccessHandler(function(r){
+    if (r.ok){ muatAdmin(); if (S.bh === bh) isiBerhenti(r); $('bhSimpan').classList.add('hidden'); }
+    pesan('bhMsg', r.ok, r.pesan);
+  }).withFailureHandler(function(e){ pesan('bhMsg', false, e.message); }).adminBerhentikan(S.adminPin, d);
 }
 
 function resetPin(nama){
@@ -1446,12 +1576,13 @@ function pilihBulanGaji(x){
   muatGaji();
 }
 function muatGaji(){
+  var sg = ambilSegar('adminGaji'); if (sg){ S.gaji = sg; return isiGaji(sg); }
   var bln = S.gaji ? (S.gajiBulan === 'ini' ? S.gaji.bulanIni : S.gaji.bulanLalu) : '';
   jalan('Menghitung gaji…').withSuccessHandler(function(r){
-    if (!r.ok) return pesan('gMsg', false, r.pesan);
+    if (!r.ok) return pesan('gjMsg', false, r.pesan);
     if (!S.gaji && S.gajiBulan === 'lalu'){ S.gaji = r; return muatGaji(); }
     S.gaji = r; isiGaji(r);
-  }).withFailureHandler(function(e){ pesan('gMsg', false, e.message); }).adminGaji(S.adminPin, bln);
+  }).withFailureHandler(function(e){ pesan('gjMsg', false, e.message); }).adminGaji(S.adminPin, bln);
 }
 function isiGaji(r){
   $('gJudul').textContent = 'Gaji ' + r.namaBulan;
@@ -1466,6 +1597,7 @@ function isiGaji(r){
     var h = el('button', null, 'grup-head'); h.type = 'button';
     var panah = el('span', S.gajiBuka[kunci] ? '▾' : '▸', 'panah');
     h.appendChild(panah); h.appendChild(el('span', x.nama, 'grup-judul'));
+    if (x.berhenti) h.appendChild(el('span', 'berhenti', 'tag'));
     if (x.omsetBelum) h.appendChild(el('span', 'omset belum diisi', 'tag'));
     h.appendChild(el('span', rpDes(x.akhir), x.akhir < 0 ? 'minus' : 'plus'));
     var isi = el('div', null, 'grup-isi' + (S.gajiBuka[kunci] ? '' : ' hidden'));
@@ -1596,9 +1728,9 @@ function hapusIzin(x){
 }
 function terbitkanSlip(){
   var teks = (S.gaji.slipAda ? 'Hitung ulang' : 'Terbitkan') + ' slip gaji ' + S.gaji.namaBulan + '?';
-  if (!confirmLokal(teks, 'gMsg')) return;
-  jalan('Menghitung slip gaji…').withSuccessHandler(function(r){ pesan('gMsg', r.ok, r.pesan); if (r.ok) muatGaji(); })
-    .withFailureHandler(function(e){ pesan('gMsg', false, e.message); }).adminTerbitkanSlip(S.adminPin, S.gaji.bulan);
+  if (!confirmLokal(teks, 'gjMsg')) return;
+  jalan('Menghitung slip gaji…').withSuccessHandler(function(r){ pesan('gjMsg', r.ok, r.pesan); if (r.ok) muatGaji(); })
+    .withFailureHandler(function(e){ pesan('gjMsg', false, e.message); }).adminTerbitkanSlip(S.adminPin, S.gaji.bulan);
 }
 
 function tab(n){
