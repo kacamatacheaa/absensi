@@ -102,6 +102,9 @@
   .spinner { width:38px; height:38px; border-radius:50%; border:4px solid #e5e7eb; border-top-color:var(--hijau); margin:0 auto 12px; animation:putar .8s linear infinite; }
   @keyframes putar { to { transform:rotate(360deg); } }
   .btn-pulang { background:#1d4ed8; color:#fff; }
+  .konf-baris { background:#fef2f2; border:1px solid #f0c9c5; border-radius:10px; padding:10px 12px; margin:6px 0 10px; font-size:14px; line-height:1.4; }
+  .konf-tombol { display:flex; gap:8px; margin-top:8px; }
+  .konf-tombol .mini { flex:1; padding:10px; }
   .link { background:none; border:0; color:var(--hijau); font-weight:600; font-size:15px; padding:8px; cursor:pointer; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
   .chip { border:1px solid #d1d5db; background:#fff; border-radius:999px; padding:7px 12px; font-size:14px; cursor:pointer; }
@@ -1134,7 +1137,8 @@ function keluarAdmin(){
   $('adminPanel').classList.add('hidden'); $('adminLogin').classList.remove('hidden');
   $('vAdmin').classList.add('hidden'); $('vKaryawan').classList.remove('hidden');
 }
-function pesan(id, ok, txt){ var m=$(id); m.innerHTML=''; if(txt){ var d=el('div',txt,'msg '+(ok?'ok':'err')); m.appendChild(d); } }
+function pesan(id, ok, txt){ if (txt && _dariBaris && Date.now() - _dariBaris < 90000 && /^(rMsg|sMsg|kaMsg|kMsg|ksMsg|izMsg)$/.test(id)){ _dariBaris = 0; tampilToast(txt); }
+  var m=$(id); m.innerHTML=''; if(txt){ var d=el('div',txt,'msg '+(ok?'ok':'err')); m.appendChild(d); } }
 
 function loginAdmin(){
   var pin = $('aPin').value; if(!pin) return;
@@ -1548,11 +1552,32 @@ function setAktif(nama, aktif){
 
 /* konfirmasi 2 ketukan (tanpa dialog browser) */
 var _konf = { teks:null, t:0 };
+/* Tombol di dalam daftar (Hapus, Batal, Reset PIN, …): konfirmasi muncul tepat di bawah barisnya, layar tidak bergeser */
+var _tombol = null, _dariBaris = 0;
+document.addEventListener('click', function(e){ _tombol = e.target && e.target.closest ? e.target.closest('button') : null; }, true);
+function tutupKonfBaris(){ var k = $('konfBaris'); if (k) k.parentNode.removeChild(k); }
 function confirmLokal(teks, msgId){
   msgId = msgId || 'kMsg';
-  var now = Date.now();
+  var now = Date.now(), b = _tombol;
+  tutupKonfBaris();
   if (_konf.teks === teks && now - _konf.t < 5000){ _konf.teks = null; return true; }
-  _konf = { teks:teks, t:now }; pesan(msgId, false, teks + ' Ketuk sekali lagi untuk konfirmasi.');
+  _konf = { teks:teks, t:now };
+  if (b && b.classList.contains('mini') && document.body.contains(b)){
+    var baris = b.parentNode, k = el('div', null, 'konf-baris'); k.id = 'konfBaris';
+    k.appendChild(el('div', teks));
+    var t = el('div', null, 'konf-tombol');
+    var ya = el('button', 'Ya, lanjutkan', 'mini merah'); ya.type = 'button';
+    ya.onclick = function(){ _konf = { teks:teks, t:Date.now() }; _dariBaris = Date.now(); b.onclick(); };
+    var tidak = el('button', 'Tidak jadi', 'mini'); tidak.type = 'button';
+    tidak.onclick = function(){ _konf.teks = null; tutupKonfBaris(); };
+    t.appendChild(ya); t.appendChild(tidak); k.appendChild(t);
+    baris.parentNode.insertBefore(k, baris.nextSibling);
+    k.scrollIntoView({behavior:'smooth', block:'nearest'});   // hanya bergeser jika kotaknya terpotong layar
+    _dariBaris = now;
+    return false;
+  }
+  _dariBaris = 0;
+  pesan(msgId, false, teks + ' Ketuk sekali lagi untuk konfirmasi.');
   $(msgId).scrollIntoView({behavior:'smooth', block:'center'});
   return false;
 }
