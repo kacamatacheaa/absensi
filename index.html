@@ -429,6 +429,7 @@
           </div>
           <h3 id="gJudul">Gaji</h3>
           <div id="gKet" class="kecil" style="margin:-6px 0 8px"></div>
+          <button id="gFoto" class="btn btn-wa hidden" style="width:100%;margin-bottom:10px" onclick="bukaSlipFoto(daftarSlip()[0].nama)">Kirim slip foto ke WhatsApp</button>
           <div id="gDaftar"></div>
           <button id="gTerbit" class="btn btn-utama mt hidden" onclick="terbitkanSlip()">Hitung & terbitkan slip</button>
           <div id="gjMsg"></div>
@@ -544,6 +545,20 @@
         <button class="btn btn-utama mt" onclick="tutupViewer()">Tutup</button>
       </div>
     </div>
+
+<!-- Slip gaji bentuk foto -->
+<div id="slipFoto" class="viewer hidden" onclick="tutupSlipFoto()">
+  <div class="viewer-box" onclick="event.stopPropagation()">
+    <div id="sfUrut" class="kecil" style="color:#fff;text-align:center;margin-bottom:8px"></div>
+    <img id="sfImg" alt="Slip gaji" style="max-height:62vh;background:none">
+    <button id="sfKirim" class="btn btn-wa mt" onclick="kirimSlipFoto()">Kirim ke WhatsApp</button>
+    <div class="row mt">
+      <button class="btn" style="flex:1;background:#fff;color:#111" onclick="geserSlipFoto(-1)">‹ Sebelumnya</button>
+      <button class="btn" style="flex:1;background:#fff;color:#111" onclick="geserSlipFoto(1)">Berikutnya ›</button>
+    </div>
+    <div style="text-align:center;margin-top:10px"><button class="link" style="color:#fff" onclick="simpanSlipFoto()">Simpan foto</button> &nbsp; <button class="link" style="color:#fff" onclick="tutupSlipFoto()">Tutup</button></div>
+  </div>
+</div>
 
 <div id="proses" class="proses hidden" role="status" aria-live="polite">
   <div class="proses-box"><div class="spinner"></div><div id="prosesTxt">Sedang diproses… mohon tunggu</div></div>
@@ -739,7 +754,7 @@ function lanjut(){
     }
     else $('statusTxt').textContent = 'Sudah pulang pukul ' + (r.jamPulang || '-') + '. Kalau masuk kerja lagi, absen masuk di bawah.';
     aturAksi();
-    if (!(S.lokWaktu && Date.now() - S.lokWaktu < 120000 && S.lat !== null)) ambilLokasi();   // lokasi sudah diambil sejak aplikasi dibuka
+    if (!(S.lokWaktu && Date.now() - S.lokWaktu < 30000 && S.lat !== null)) ambilLokasi();   // lokasi sudah diambil sejak aplikasi dibuka
   }).withFailureHandler(function(e){ b.textContent='Lanjut'; b.disabled=false; $('pinMsg').textContent = 'Koneksi bermasalah: ' + e.message; })
     .cekPin(PIN);
 }
@@ -824,6 +839,8 @@ function setLembur(v){
 
 function setLok(st, txt){ $('dotLok').className = 'titik '+(st||''); $('txtLok').textContent = txt; }
 function ambilLokasi(){
+  // lokasi sebelumnya disimpan sebagai cadangan kalau pengambilan baru gagal
+  S.lokLama = S.lat !== null && S.lokPosisi ? { lat:S.lat, lng:S.lng, akurasi:S.akurasi, posisi:S.lokPosisi } : S.lokLama;
   S.lokasiSelesai = false; S.lat = S.lng = null; S.lokErr = ''; cekSiap();
   $('bUlangLok').classList.add('hidden');
   if (!navigator.geolocation){ gagalLok('HP/browser tidak mendukung GPS'); return; }
@@ -834,15 +851,22 @@ function ambilLokasi(){
   var pakai = function(p){
     clearTimeout(timer);
     S.lat = p.coords.latitude; S.lng = p.coords.longitude; S.akurasi = Math.round(p.coords.accuracy);
+    S.lokPosisi = waktuPosisi(p);
     S.lokasiSelesai = true; S.lokErr = ''; S.lokWaktu = Date.now(); $('bUlangLok').classList.add('hidden');
-    setLok('ok','Lokasi didapat (±'+S.akurasi+' m)'); cekSiap();
+    if (S.akurasi >= 1000) setLok('err','Lokasi hanya perkiraan (±' + (S.akurasi/1000).toFixed(1).replace('.', ',') + ' km). Ubah izin lokasi browser ini di HP menjadi "Akurat/Precise". Absen tetap bisa dikirim.');
+    else setLok('ok','Lokasi didapat (±'+S.akurasi+' m)');
+    cekSiap();
   };
   var dapat = function(p){
     if (no !== S.lokNo) return;
     sisa--;
-    if (S.lokasiSelesai && S.lat !== null && p.coords.accuracy >= S.akurasi) return;
-    if (p.coords.accuracy <= 100 || sisa === 0 || S.lokasiSelesai) pakai(p);
-    else if (!kasar || p.coords.accuracy < kasar.coords.accuracy) kasar = p;
+    // HP kadang memberi posisi lama (mis. saat masih di jalan); posisi lebih dari 30 detik hanya jadi cadangan
+    var lama = Date.now() - waktuPosisi(p) > 30000;
+    if (S.lokasiSelesai && S.lat !== null && (lama || (p.coords.accuracy >= S.akurasi && Date.now() - S.lokPosisi <= 30000))) return;
+    if ((p.coords.accuracy <= 100 && !lama) || S.lokasiSelesai) return pakai(p);
+    var nilai = function(x){ return x.coords.accuracy + (Date.now() - waktuPosisi(x) > 30000 ? 1e6 : 0); };
+    if (!kasar || nilai(p) < nilai(kasar)) kasar = p;
+    if (sisa === 0) pakai(kasar);
   };
   var gagal = function(err){
     if (no !== S.lokNo) return;
@@ -855,10 +879,16 @@ function ambilLokasi(){
     if (no !== S.lokNo || S.lokasiSelesai) return;
     if (kasar) pakai(kasar); else gagalLok('GPS terlalu lama');   // absen tidak perlu menunggu lebih lama
   }, 10000);
-  navigator.geolocation.getCurrentPosition(dapat, gagal, { enableHighAccuracy:false, timeout:20000, maximumAge:60000 });
+  navigator.geolocation.getCurrentPosition(dapat, gagal, { enableHighAccuracy:false, timeout:20000, maximumAge:0 });
   navigator.geolocation.getCurrentPosition(dapat, gagal, { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
 }
+function waktuPosisi(p){ var t = Number(p.timestamp); return t > 1e12 && t <= Date.now() + 60000 ? Math.min(t, Date.now()) : Date.now(); }
 function gagalLok(alasan){
+  var c = S.lokLama;
+  if (c && alasan !== 'izin lokasi ditolak' && Date.now() - c.posisi < 300000){   // pakai lokasi yang didapat beberapa menit lalu
+    S.lat = c.lat; S.lng = c.lng; S.akurasi = c.akurasi; S.lokPosisi = c.posisi; S.lokasiSelesai = true; S.lokErr = ''; S.lokWaktu = Date.now();
+    setLok('ok', 'Lokasi didapat (±' + S.akurasi + ' m)'); return cekSiap();
+  }
   S.lokasiSelesai = true; S.lokErr = alasan;
   var saran = alasan === 'izin lokasi ditolak'
     ? 'Izinkan lokasi untuk browser ini (ketuk ikon di kiri alamat → Izin → Lokasi).'
@@ -892,6 +922,7 @@ function olahFoto(input){
     S.foto = data.split(',')[1];
     $('preview').src = data; $('preview').style.display='block';
     $('txtFoto').textContent = 'Selfie siap dikirim.';
+    if (S.lokasiSelesai && S.lokErr !== 'izin lokasi ditolak' && (S.lat === null || Date.now() - S.lokPosisi > 20000)) ambilLokasi();
     URL.revokeObjectURL(url);
     cekSiap();
   };
@@ -914,7 +945,7 @@ function kirim(){
   S.mengirim = true;
   var b = $('kirim'); b.disabled = true; b.textContent = 'Mengirim… jangan tutup halaman';
   var p = { pin:PIN, aksiDiharapkan:S.aksi, lupaMasuk:!!S.lupaMasuk, lokErr:S.lokErr || '',
-    lemburCustomer: perluLembur() && S.lembur === true, checklistLengkap: checklistLengkap(), lat:S.lat, lng:S.lng, akurasi:S.akurasi, foto:S.foto };
+    lemburCustomer: perluLembur() && S.lembur === true, checklistLengkap: checklistLengkap(), lat:S.lat, lng:S.lng, akurasi:S.akurasi, umurLokasi: S.lat !== null && S.lokPosisi ? Math.round((Date.now() - S.lokPosisi)/1000) : null, foto:S.foto };
   jalan('Mengirim absen… jangan tutup halaman')
     .withSuccessHandler(function(r){ S.mengirim = false; tampilHasil(r.ok, r.ok?r.pesan:'Absen gagal', r.ok?(r.ket||''):r.pesan); })
     .withFailureHandler(function(e){ S.mengirim = false;
@@ -1133,7 +1164,7 @@ function keAwal(){
 /* ---------- Admin ---------- */
 function bukaAdmin(){ lepasFokus(); $('vKaryawan').classList.add('hidden'); $('vAdmin').classList.remove('hidden'); window.scrollTo(0, 0); }
 function keluarAdmin(){
-  lepasFokus(); S.adminPin = null; $('aPin').value=''; tutupBerhenti();
+  lepasFokus(); S.adminPin = null; $('aPin').value=''; tutupBerhenti(); tutupSlipFoto();
   $('adminPanel').classList.add('hidden'); $('adminLogin').classList.remove('hidden');
   $('vAdmin').classList.add('hidden'); $('vKaryawan').classList.remove('hidden');
 }
@@ -1609,11 +1640,97 @@ function muatGaji(){
     S.gaji = r; isiGaji(r);
   }).withFailureHandler(function(e){ pesan('gjMsg', false, e.message); }).adminGaji(S.adminPin, bln);
 }
+/* ---------- Slip gaji bentuk foto ---------- */
+var _logo = new Image(); _logo.src = 'icon-512.png';
+function rpBulat(n){ return 'Rp' + Math.round(Math.abs(Number(n) || 0)).toLocaleString('id-ID'); }
+function gambarSlip(x, r){
+  var L = 1080, T = 64, c = document.createElement('canvas'), k = c.getContext('2d'), F = 'system-ui, Roboto, Arial, sans-serif';
+  var f = x.foto || {}, baris = x.rinci.baris;
+  var masuk = baris.filter(function(b){ return b[1] >= 0; }), potong = baris.filter(function(b){ return b[1] < 0; });
+  if (f.kpi !== undefined && !masuk.some(function(b){ return /^Bonus KPI/.test(b[0]); })){
+    var i = masuk.findIndex(function(b){ return /^(Bonus omset|Share|Libur)/.test(b[0]); });
+    masuk.splice(i < 0 ? masuk.length : i, 0, ['Bonus KPI (nilai ' + f.kpi + (f.masuk < f.minMasuk ? ', masuk kurang dari ' + f.minMasuk + ' hari' : '') + ')', 0]);
+  }
+  var info = f.masuk === undefined ? [['Kehadiran', x.rinci.info]] : [
+    ['Hari masuk', f.masuk + ' hari'],
+    ['Libur', f.libur + ' dari jatah ' + f.jatah + ' hari'],
+    ['Nilai KPI', String(f.kpi)]];
+  if (f.kecuali) info.push(['Sakit/izin/cuti (tidak dihitung libur)', f.kecuali + ' hari']);
+  if (f.berhenti) info.push(['Hari terakhir kerja', tglIndo(f.berhenti)]);
+  else if (f.jatahDepan) { var bd = r.bulan.split('-').map(Number); info.push(['Jatah libur ' + BULAN[bd[1] % 12] + ' ' + (bd[1] === 12 ? bd[0] + 1 : bd[0]), f.jatahDepan + ' hari']); }
+  var RB = 62, tinggi = 250 + 150 + info.length*52 + 50 + 70 + masuk.length*RB + (potong.length ? 90 + potong.length*RB : 0) + 40 + 150 + 130;
+  c.width = L; c.height = tinggi;
+  var teks = function(t, X, y, u, w, tebal, rata){ k.font = (tebal ? '700 ' : '400 ') + u + 'px ' + F; k.fillStyle = w; k.textAlign = rata || 'left'; k.fillText(t, X, y); };
+  var muat = function(t, u, maks, tebal){ do { k.font = (tebal ? '700 ' : '400 ') + u + 'px ' + F; } while (k.measureText(t).width > maks && --u > 20); return u; };
+  k.fillStyle = '#fff'; k.fillRect(0, 0, L, tinggi);
+  k.fillStyle = '#ffde59'; k.fillRect(0, 0, L, 250);
+  if (_logo.complete && _logo.naturalWidth) k.drawImage(_logo, L - 250 - 24, 0, 250, 250);
+  teks('SLIP GAJI', T, 118, 68, '#111', true); teks(x.rinci.bulan, T, 182, 42, '#333');
+  var y = 250 + 88;
+  teks(x.nama, T, y, muat(x.nama, 56, L - 2*T, true), '#111', true); y += 62;
+  info.forEach(function(b){ teks(b[0], T, y, 32, '#6b7280'); teks(b[1], L - T, y, muat(b[1], 32, b[0] === 'Kehadiran' ? 720 : 420), '#111', false, 'right'); y += 52; });
+  y += 20;
+  var bagian = function(judul, isi, warna, tanda){
+    teks(judul, T, y + 30, 28, warna, true); y += 52;
+    k.fillStyle = '#e5e7eb'; k.fillRect(T, y, L - 2*T, 3);
+    isi.forEach(function(b){
+      var n = (tanda && b[1] ? '− ' : '') + rpBulat(b[1]); y += RB;
+      teks(n, L - T, y - 16, 36, tanda ? warna : '#111', false, 'right'); var w = k.measureText(n).width;
+      teks(b[0], T, y - 16, muat(b[0], 36, L - 2*T - w - 30), '#111');
+      k.fillStyle = '#f0f1f3'; k.fillRect(T, y, L - 2*T, 2);
+    });
+  };
+  bagian('PENDAPATAN', masuk, '#1f8a5b', false);
+  if (potong.length){ y += 34; bagian('POTONGAN', potong, '#c0392b', true); }
+  y += 40;
+  k.fillStyle = '#111'; k.fillRect(T, y, L - 2*T, 130);
+  teks('Gaji diterima', T + 34, y + 80, 38, '#fff', true);
+  var tot = (x.akhir < 0 ? '− ' : '') + rpBulat(x.akhir); teks(tot, L - T - 34, y + 84, 54, '#ffde59', true, 'right');
+  y += 130 + 58;
+  teks('Kacamata Cheaa Optical', T, y, 28, '#6b7280', true);
+  teks('Jika ada yang tidak sesuai, hubungi admin.', T, y + 40, 28, '#6b7280');
+  // potong sisa bawah
+  var h = Math.min(tinggi, y + 80), d = document.createElement('canvas'); d.width = L; d.height = h; d.getContext('2d').drawImage(c, 0, 0);
+  return d;
+}
+function daftarSlip(){ return S.gaji ? S.gaji.daftar.filter(function(x){ return x.slip; }) : []; }
+function bukaSlipFoto(nama){
+  var l = daftarSlip(), i = l.map(function(x){ return x.nama; }).indexOf(nama); if (i < 0) return;
+  var x = l[i], c = gambarSlip(x, S.gaji), sf = S.slipFoto = { i: i, nama: nama, bulan: S.gaji.bulan, file: null };
+  $('sfImg').src = c.toDataURL('image/png');
+  $('sfUrut').textContent = nama + ' (' + (i + 1) + ' dari ' + l.length + ')';
+  $('sfKirim').textContent = 'Kirim slip ' + nama + ' ke WhatsApp';
+  $('sfKirim').disabled = true;
+  c.toBlob(function(b){
+    var n = 'Slip_Gaji_' + nama.replace(/[^\w-]+/g, '_') + '_' + sf.bulan + '.png';
+    try { sf.file = new File([b], n, { type:'image/png' }); } catch(e){ sf.file = b; b.name = n; }
+    if (S.slipFoto === sf) $('sfKirim').disabled = false;
+  }, 'image/png');
+  $('slipFoto').classList.remove('hidden');
+}
+function geserSlipFoto(n){ var l = daftarSlip(); if (S.slipFoto && l.length) bukaSlipFoto(l[(S.slipFoto.i + n + l.length) % l.length].nama); }
+function tutupSlipFoto(){ S.slipFoto = null; $('slipFoto').classList.add('hidden'); $('sfImg').removeAttribute('src'); }
+function simpanSlipFoto(){
+  var sf = S.slipFoto; if (!sf || !sf.file) return;
+  var a = document.createElement('a'), u = URL.createObjectURL(sf.file); a.href = u; a.download = sf.file.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(u); }, 10000);
+  tampilToast('Foto slip ' + sf.nama + ' disimpan');
+}
+/* Membuka menu Bagikan milik HP, lalu pilih WhatsApp. Kalau HP/browser tidak mendukung, fotonya disimpan */
+function kirimSlipFoto(){
+  var sf = S.slipFoto; if (!sf || !sf.file) return;
+  var data = { files: [sf.file] };
+  if (navigator.canShare && navigator.canShare(data)){
+    navigator.share(data).catch(function(e){ if (e && e.name !== 'AbortError') simpanSlipFoto(); });
+  } else { simpanSlipFoto(); }
+}
+
 function isiGaji(r){
   $('gJudul').textContent = 'Gaji ' + r.namaBulan;
   $('gKet').textContent = r.slipAda ? 'Slip sudah diterbitkan. Karyawan bisa melihatnya hanya pada tanggal 1 bulan berikutnya.'
     : (r.bulan === r.bulanIni ? 'Perkiraan berjalan (dihitung sampai kemarin). Tambahan libur tidak diambil baru dihitung di akhir bulan.'
        : 'Slip belum diterbitkan. Slip dihitung otomatis tanggal 1 pukul 00:15, atau tekan tombol di bawah.');
+  $('gFoto').classList.toggle('hidden', !daftarSlip().length);
   var w = $('gDaftar'); w.innerHTML = '';
   if (!r.daftar.length) w.appendChild(el('div', 'Belum ada data gaji.', 'kosong'));
   r.daftar.forEach(function(x){
@@ -1633,6 +1750,7 @@ function isiGaji(r){
     });
     var ak = el('div', null, 'slip-akhir'); ak.appendChild(el('span', 'Gaji akhir')); ak.appendChild(el('span', rpDes(x.akhir))); isi.appendChild(ak);
     isi.appendChild(el('div', x.rinci.info, 'kecil'));
+    if (x.slip){ var bf = el('button', '🧾 Slip foto (WhatsApp)', 'mini'); bf.type = 'button'; bf.style.marginTop = '8px'; bf.onclick = function(){ bukaSlipFoto(x.nama); }; isi.appendChild(bf); }
     h.onclick = function(){ S.gajiBuka[kunci] = !S.gajiBuka[kunci]; isi.classList.toggle('hidden', !S.gajiBuka[kunci]); panah.textContent = S.gajiBuka[kunci] ? '▾' : '▸'; };
     g.appendChild(h); g.appendChild(isi); w.appendChild(g);
   });
