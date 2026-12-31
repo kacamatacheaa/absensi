@@ -429,7 +429,7 @@
           </div>
           <h3 id="gJudul">Gaji</h3>
           <div id="gKet" class="kecil" style="margin:-6px 0 8px"></div>
-          <button id="gFoto" class="btn btn-wa hidden" style="width:100%;margin-bottom:10px" onclick="bukaSlipFoto(daftarSlip()[0].nama)">Kirim slip foto ke WhatsApp</button>
+          <button id="gFoto" class="btn btn-wa hidden" style="width:100%;margin-bottom:10px" onclick="bukaSlipFoto(daftarSlip()[0].nama)">Buka slip foto karyawan</button>
           <div id="gDaftar"></div>
           <button id="gTerbit" class="btn btn-utama mt hidden" onclick="terbitkanSlip()">Hitung & terbitkan slip</button>
           <div id="gjMsg"></div>
@@ -550,9 +550,8 @@
 <div id="slipFoto" class="viewer hidden" onclick="tutupSlipFoto()">
   <div class="viewer-box" onclick="event.stopPropagation()">
     <div id="sfUrut" class="kecil" style="color:#fff;text-align:center;margin-bottom:8px"></div>
-    <img id="sfImg" alt="Slip gaji" style="max-height:54vh;background:none">
+    <img id="sfImg" alt="Slip gaji" style="max-height:62vh;background:none">
     <button id="sfSalin" class="btn mt" style="background:#ffde59;color:#111" onclick="salinSlipFoto()">Salin foto</button>
-    <button id="sfKirim" class="btn btn-wa mt" onclick="kirimSlipFoto()">Kirim ke WhatsApp</button>
     <div class="row mt">
       <button class="btn" style="flex:1;background:#fff;color:#111" onclick="geserSlipFoto(-1)">‹ Sebelumnya</button>
       <button class="btn" style="flex:1;background:#fff;color:#111" onclick="geserSlipFoto(1)">Berikutnya ›</button>
@@ -1700,12 +1699,11 @@ function bukaSlipFoto(nama){
   var x = l[i], c = gambarSlip(x, S.gaji), sf = S.slipFoto = { i: i, nama: nama, bulan: S.gaji.bulan, file: null };
   $('sfImg').src = c.toDataURL('image/png');
   $('sfUrut').textContent = nama + ' (' + (i + 1) + ' dari ' + l.length + ')';
-  $('sfKirim').textContent = 'Kirim slip ' + nama + ' ke WhatsApp';
-  $('sfKirim').disabled = $('sfSalin').disabled = true; $('sfSalin').textContent = 'Salin foto slip ' + nama;
+  $('sfSalin').disabled = true; $('sfSalin').textContent = 'Salin foto slip ' + nama;
   c.toBlob(function(b){
     var n = 'Slip_Gaji_' + nama.replace(/[^\w-]+/g, '_') + '_' + sf.bulan + '.png';
     try { sf.file = new File([b], n, { type:'image/png' }); } catch(e){ sf.file = b; b.name = n; }
-    if (S.slipFoto === sf) $('sfKirim').disabled = $('sfSalin').disabled = false;
+    if (S.slipFoto === sf) $('sfSalin').disabled = false;
   }, 'image/png');
   $('slipFoto').classList.remove('hidden');
 }
@@ -1720,7 +1718,7 @@ function simpanSlipFoto(){
 /* Salin gambar ke papan klip, tinggal tempel (paste) di chat WhatsApp */
 function salinSlipFoto(){
   var sf = S.slipFoto; if (!sf || !sf.file) return;
-  var gagal = function(){ tampilToast('HP/browser ini tidak bisa menyalin foto. Pakai Kirim ke WhatsApp atau Simpan foto.'); };
+  var gagal = function(){ tampilToast('HP/browser ini tidak bisa menyalin foto. Pakai Simpan foto, lalu kirim dari galeri.'); };
   if (!navigator.clipboard || !navigator.clipboard.write || typeof ClipboardItem === 'undefined') return gagal();
   try {
     navigator.clipboard.write([new ClipboardItem({ 'image/png': sf.file })]).then(function(){
@@ -1729,15 +1727,6 @@ function salinSlipFoto(){
     }, gagal);
   } catch(e){ gagal(); }
 }
-/* Membuka menu Bagikan milik HP, lalu pilih WhatsApp. Kalau HP/browser tidak mendukung, fotonya disimpan */
-function kirimSlipFoto(){
-  var sf = S.slipFoto; if (!sf || !sf.file) return;
-  var data = { files: [sf.file] };
-  if (navigator.canShare && navigator.canShare(data)){
-    navigator.share(data).catch(function(e){ if (e && e.name !== 'AbortError') simpanSlipFoto(); });
-  } else { simpanSlipFoto(); }
-}
-
 function isiGaji(r){
   $('gJudul').textContent = 'Gaji ' + r.namaBulan;
   $('gKet').textContent = r.slipAda ? 'Slip sudah diterbitkan. Karyawan bisa melihatnya hanya pada tanggal 1 bulan berikutnya.'
@@ -1763,7 +1752,7 @@ function isiGaji(r){
     });
     var ak = el('div', null, 'slip-akhir'); ak.appendChild(el('span', 'Gaji akhir')); ak.appendChild(el('span', rpDes(x.akhir))); isi.appendChild(ak);
     isi.appendChild(el('div', x.rinci.info, 'kecil'));
-    if (x.slip){ var bf = el('button', '🧾 Slip foto (WhatsApp)', 'mini'); bf.type = 'button'; bf.style.marginTop = '8px'; bf.onclick = function(){ bukaSlipFoto(x.nama); }; isi.appendChild(bf); }
+    if (x.slip){ var bf = el('button', '🧾 Slip foto', 'mini'); bf.type = 'button'; bf.style.marginTop = '8px'; bf.onclick = function(){ bukaSlipFoto(x.nama); }; isi.appendChild(bf); }
     h.onclick = function(){ S.gajiBuka[kunci] = !S.gajiBuka[kunci]; isi.classList.toggle('hidden', !S.gajiBuka[kunci]); panah.textContent = S.gajiBuka[kunci] ? '▾' : '▸'; };
     g.appendChild(h); g.appendChild(isi); w.appendChild(g);
   });
