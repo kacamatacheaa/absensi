@@ -1646,7 +1646,8 @@ function rpBulat(n){ return 'Rp' + Math.round(Math.abs(Number(n) || 0)).toLocale
 function gambarSlip(x, r){
   var L = 1080, T = 64, c = document.createElement('canvas'), k = c.getContext('2d'), F = 'system-ui, Roboto, Arial, sans-serif';
   var f = x.foto || {}, baris = x.rinci.baris;
-  var masuk = baris.filter(function(b){ return b[1] >= 0; }), potong = baris.filter(function(b){ return b[1] < 0; });
+  var masuk = baris.filter(function(b){ return b[1] >= 0; }), potong = baris.filter(function(b){ return b[1] < 0 && !/^Kasbon/.test(b[0]); });
+  var kasbon = baris.filter(function(b){ return b[1] < 0 && /^Kasbon/.test(b[0]); }).reduce(function(t, b){ return t + b[1]; }, 0);
   if (f.kpi !== undefined && !masuk.some(function(b){ return /^Bonus KPI/.test(b[0]); })){
     var i = masuk.findIndex(function(b){ return /^(Bonus omset|Share|Libur)/.test(b[0]); });
     masuk.splice(i < 0 ? masuk.length : i, 0, ['Bonus KPI (nilai ' + f.kpi + (f.masuk < f.minMasuk ? ', masuk kurang dari ' + f.minMasuk + ' hari' : '') + ')', 0]);
@@ -1658,7 +1659,7 @@ function gambarSlip(x, r){
   if (f.kecuali) info.push(['Sakit/izin/cuti (tidak dihitung libur)', f.kecuali + ' hari']);
   if (f.berhenti) info.push(['Hari terakhir kerja', tglIndo(f.berhenti)]);
   else if (f.jatahDepan) { var bd = r.bulan.split('-').map(Number); info.push(['Jatah libur ' + BULAN[bd[1] % 12] + ' ' + (bd[1] === 12 ? bd[0] + 1 : bd[0]), f.jatahDepan + ' hari']); }
-  var RB = 62, tinggi = 250 + 150 + info.length*52 + 50 + 70 + masuk.length*RB + (potong.length ? 90 + potong.length*RB : 0) + 40 + 150 + 130;
+  var RB = 62, tinggi = 250 + 150 + info.length*52 + 50 + 70 + masuk.length*RB + (potong.length ? 90 + potong.length*RB : 0) + 40 + 170 + 150 + 130;
   c.width = L; c.height = tinggi;
   var teks = function(t, X, y, u, w, tebal, rata){ k.font = (tebal ? '700 ' : '400 ') + u + 'px ' + F; k.fillStyle = w; k.textAlign = rata || 'left'; k.fillText(t, X, y); };
   var muat = function(t, u, maks, tebal){ do { k.font = (tebal ? '700 ' : '400 ') + u + 'px ' + F; } while (k.measureText(t).width > maks && --u > 20); return u; };
@@ -1682,7 +1683,12 @@ function gambarSlip(x, r){
   };
   bagian('PENDAPATAN', masuk, '#1f8a5b', false);
   if (potong.length){ y += 34; bagian('POTONGAN', potong, '#c0392b', true); }
-  y += 40;
+  // total gaji sebelum kasbon, lalu kasbonnya, tepat di atas gaji diterima
+  y += 74;
+  var sblm = x.akhir - kasbon;
+  teks('Total gaji (sebelum kasbon)', T, y, 38, '#111', true); teks((sblm < 0 ? '− ' : '') + rpBulat(sblm), L - T, y, 38, '#111', true, 'right');
+  if (kasbon){ y += 58; teks('Kasbon', T, y, 36, '#111'); teks('− ' + rpBulat(kasbon), L - T, y, 36, '#c0392b', false, 'right'); }
+  y += 36;
   k.fillStyle = '#111'; k.fillRect(T, y, L - 2*T, 130);
   teks('Gaji diterima', T + 34, y + 80, 38, '#fff', true);
   var tot = (x.akhir < 0 ? '− ' : '') + rpBulat(x.akhir); teks(tot, L - T - 34, y + 84, 54, '#ffde59', true, 'right');
